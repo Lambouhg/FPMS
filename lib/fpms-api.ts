@@ -28,6 +28,13 @@ export async function getProducts(filters?: {
   return data || []
 }
 
+export async function getUniqueCustomers(): Promise<string[]> {
+  const { data, error } = await supabase.from('products').select('customer')
+  if (error) throw error
+  const customers = data.map(d => d.customer).filter(Boolean) as string[]
+  return Array.from(new Set(customers)).sort()
+}
+
 export async function getProduct(id: string): Promise<Product | null> {
   const { data, error } = await supabase.from('products').select('*').eq('id', id).single()
   if (error) return null
@@ -96,10 +103,15 @@ export async function getProductFiles(productId: string): Promise<ProductFile[]>
 export async function uploadProductFile(
   productId: string,
   file: File,
-  revisionId?: string
+  revisionId?: string,
+  isInstruction?: boolean
 ): Promise<ProductFile> {
   const ext = file.name.split('.').pop()?.toLowerCase() || 'bin'
-  const path = `products/${productId}/${Date.now()}_${file.name}`
+  const originalName = file.name
+  const finalName = isInstruction ? `[HDLR]_${originalName}` : originalName
+
+  const safeFilename = finalName.replace(/[^a-zA-Z0-9.\-_]/g, '_')
+  const path = `products/${productId}/${Date.now()}_${safeFilename}`
 
   const { error: uploadError } = await supabase.storage.from('fpms-files').upload(path, file)
   if (uploadError) throw uploadError
@@ -113,7 +125,7 @@ export async function uploadProductFile(
   const { data, error } = await supabase.from('product_files').insert({
     product_id: productId,
     revision_id: revisionId || null,
-    name: file.name,
+    name: finalName,
     file_type: fileType,
     file_url: publicUrl,
     file_size: file.size,
@@ -126,6 +138,24 @@ export async function uploadProductFile(
 export async function deleteProductFile(id: string): Promise<void> {
   const { error } = await supabase.from('product_files').delete().eq('id', id)
   if (error) throw error
+}
+
+export async function uploadProductThumbnail(productId: string, file: File): Promise<string> {
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+  const path = `thumbnails/${productId}/${Date.now()}.${ext}`
+
+  const { error: uploadError } = await supabase.storage.from('fpms-files').upload(path, file, { upsert: true })
+  if (uploadError) throw uploadError
+
+  const { data: { publicUrl } } = supabase.storage.from('fpms-files').getPublicUrl(path)
+
+  const { error } = await supabase.from('products').update({
+    thumbnail_url: publicUrl,
+    updated_at: new Date().toISOString(),
+  }).eq('id', productId)
+  if (error) throw error
+
+  return publicUrl
 }
 
 // ─── BOM ─────────────────────────────────────────────────────────────────────
