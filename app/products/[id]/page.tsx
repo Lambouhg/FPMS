@@ -6,7 +6,7 @@ import Link from 'next/link'
 import {
   ArrowLeft, Package, Edit2, Plus, GitBranch,
   FileText, Upload, Trash2, Download, Eye,
-  CheckCircle, Clock, ListOrdered, ChevronDown
+  CheckCircle, Clock, ListOrdered, ChevronDown, BookOpen, X
 } from 'lucide-react'
 import {
   getProduct, getRevisions, getProductFiles, getBomItems,
@@ -14,6 +14,23 @@ import {
   addBomItem, updateBomItem, deleteBomItem, updateProduct
 } from '@/lib/fpms-api'
 import type { Product, Revision, ProductFile, BomItem, ProductStatus } from '@/lib/fpms-types'
+
+function ProductAvatar({ url, size = 56 }: { url?: string | null; size?: number }) {
+  const [err, setErr] = useState(false)
+  if (url && !err) {
+    return (
+      <img src={url} alt="" onError={() => setErr(true)}
+        className="rounded-2xl object-cover flex-shrink-0"
+        style={{ width: size, height: size, border: '2px solid rgba(88,166,255,0.25)' }} />
+    )
+  }
+  return (
+    <div className="rounded-2xl flex items-center justify-center flex-shrink-0"
+      style={{ width: size, height: size, background: 'rgba(88,166,255,0.12)' }}>
+      <Package size={size * 0.43} style={{ color: 'var(--accent-blue)' }} />
+    </div>
+  )
+}
 
 const STATUS_BADGE: Record<ProductStatus, string> = {
   active: 'badge-green', draft: 'badge-gray', discontinued: 'badge-red', prototype: 'badge-orange'
@@ -33,7 +50,7 @@ function fmtDate(s: string) {
   return new Date(s).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-type Tab = 'overview' | 'files' | 'bom' | 'revisions'
+type Tab = 'overview' | 'instructions' | 'files' | 'bom' | 'revisions'
 
 export default function ProductDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -47,6 +64,8 @@ export default function ProductDetailPage() {
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<Tab>('overview')
   const [uploading, setUploading] = useState(false)
+  const [uploadType, setUploadType] = useState<'tech' | 'instruction' | null>(null)
+  const [showFullImage, setShowFullImage] = useState(false)
 
   // Revision modal
   const [showRevModal, setShowRevModal] = useState(false)
@@ -77,14 +96,15 @@ export default function ProductDetailPage() {
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !uploadType) return
+    const isInst = uploadType === 'instruction'
     setUploading(true)
     try {
-      await uploadProductFile(id, file)
+      await uploadProductFile(id, file, undefined, isInst)
       const f = await getProductFiles(id)
       setFiles(f)
     } catch (err: any) { alert('Upload lỗi: ' + err.message) }
-    finally { setUploading(false); e.target.value = '' }
+    finally { setUploading(false); setUploadType(null); e.target.value = '' }
   }
 
   async function handleDeleteFile(fileId: string) {
@@ -144,9 +164,13 @@ export default function ProductDetailPage() {
     </div>
   )
 
+  const instructionFiles = files.filter(f => f.name.startsWith('[HDLR]_'))
+  const techFiles = files.filter(f => !f.name.startsWith('[HDLR]_'))
+
   const TABS: { key: Tab; label: string; icon: React.ElementType; count?: number }[] = [
     { key: 'overview', label: 'Tổng quan', icon: Package },
-    { key: 'files', label: 'File kỹ thuật', icon: FileText, count: files.length },
+    { key: 'instructions', label: 'Hướng dẫn lắp ráp', icon: BookOpen, count: instructionFiles.length },
+    { key: 'files', label: 'File kỹ thuật', icon: FileText, count: techFiles.length },
     { key: 'bom', label: 'BOM', icon: ListOrdered, count: bomItems.length },
     { key: 'revisions', label: 'Revision', icon: GitBranch, count: revisions.length },
   ]
@@ -163,10 +187,7 @@ export default function ProductDetailPage() {
       <div className="card p-6 mb-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl flex items-center justify-center flex-shrink-0"
-              style={{ background: 'rgba(88,166,255,0.12)' }}>
-              <Package size={24} style={{ color: 'var(--accent-blue)' }} />
-            </div>
+            <ProductAvatar url={product.thumbnail_url} size={56} />
             <div>
               <div className="font-mono text-lg font-bold mb-0.5" style={{ color: 'var(--accent-blue)' }}>
                 {product.code}
@@ -221,83 +242,174 @@ export default function ProductDetailPage() {
 
       {/* Tab: Overview */}
       {tab === 'overview' && (
-        <div className="grid grid-cols-2 gap-4 animate-slide-up">
-          {[
-            { label: 'Mã sản phẩm', value: product.code, mono: true },
-            { label: 'Tên sản phẩm', value: product.name },
-            { label: 'Loại', value: product.category },
-            { label: 'Khách hàng', value: product.customer || '—' },
-            { label: 'Revision hiện tại', value: product.current_revision, mono: true },
-            { label: 'Trạng thái', value: STATUS_LABELS[product.status] },
-          ].map(({ label, value, mono }) => (
-            <div key={label} className="card p-4">
-              <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{label}</div>
-              <div className={`text-sm font-semibold ${mono ? 'font-mono' : ''}`}
-                style={{ color: 'var(--text-primary)' }}>{value}</div>
-            </div>
-          ))}
-          {product.description && (
-            <div className="card p-4 col-span-2">
-              <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Mô tả</div>
-              <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>{product.description}</div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab: Files */}
-      {tab === 'files' && (
-        <div className="animate-slide-up">
-          <div className="flex justify-between items-center mb-4">
-            <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {files.length} file
-            </span>
-            <div>
-              <input ref={fileInputRef} type="file" className="hidden"
-                accept=".dwg,.pdf,.jpg,.jpeg,.png,.xlsx"
-                onChange={handleFileUpload} />
-              <button className="btn-primary" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                <Upload size={14} />{uploading ? 'Đang upload…' : 'Upload file'}
-              </button>
-            </div>
-          </div>
-
-          {files.length === 0 ? (
-            <div className="text-center py-16 card">
-              <FileText size={40} className="mx-auto mb-3 opacity-30" />
-              <p style={{ color: 'var(--text-muted)' }}>Chưa có file nào. Upload DWG, PDF, hoặc hình ảnh.</p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {files.map(f => (
-                <div key={f.id} className="card px-4 py-3 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold"
-                    style={{ background: `${FILE_TYPE_COLOR[f.file_type]}20`, color: FILE_TYPE_COLOR[f.file_type] }}>
-                    {f.file_type.toUpperCase()}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{f.name}</div>
-                    <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {fileSize(f.file_size)} · {fmtDate(f.created_at)} · {f.uploaded_by}
-                    </div>
-                  </div>
-                  <div className="flex gap-1">
-                    <a href={f.file_url} target="_blank" rel="noreferrer" className="btn-secondary" style={{ padding: '5px 10px' }}>
-                      <Eye size={13} />
-                    </a>
-                    <a href={f.file_url} download className="btn-secondary" style={{ padding: '5px 10px' }}>
-                      <Download size={13} />
-                    </a>
-                    <button className="btn-danger" style={{ padding: '5px 10px' }} onClick={() => handleDeleteFile(f.id)}>
-                      <Trash2 size={13} />
-                    </button>
+        <div className="flex flex-col md:flex-row gap-5 animate-slide-up">
+          {/* Thumbnail */}
+          {product.thumbnail_url && (
+            <div className="md:w-1/3 flex-shrink-0">
+              <div className="card overflow-hidden cursor-pointer group relative" onClick={() => setShowFullImage(true)}>
+                <img src={product.thumbnail_url} alt={product.name}
+                  className="w-full h-64 object-cover transition-transform duration-300 group-hover:scale-105" />
+                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
+                  <div className="bg-white/90 text-black px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1 shadow-lg">
+                    <Eye size={14} /> Xem lớn
                   </div>
                 </div>
-              ))}
+              </div>
+              <div className="mt-3 text-center">
+                <Link href={`/products/${product.id}/edit`} className="text-xs hover:underline inline-flex items-center gap-1" style={{ color: 'var(--accent-blue)' }}>
+                  <Edit2 size={12} /> Đổi ảnh sản phẩm
+                </Link>
+              </div>
             </div>
           )}
+          
+          <div className="grid grid-cols-2 gap-4 flex-1 content-start">
+            {[
+              { label: 'Mã sản phẩm', value: product.code, mono: true },
+              { label: 'Tên sản phẩm', value: product.name },
+              { label: 'Loại', value: product.category },
+              { label: 'Khách hàng', value: product.customer || '—' },
+              { label: 'Revision hiện tại', value: product.current_revision, mono: true },
+              { label: 'Trạng thái', value: STATUS_LABELS[product.status] },
+            ].map(({ label, value, mono }) => (
+              <div key={label} className="card p-4">
+                <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{label}</div>
+                <div className={`text-sm font-semibold ${mono ? 'font-mono' : ''}`}
+                  style={{ color: 'var(--text-primary)' }}>{value}</div>
+              </div>
+            ))}
+            {product.description && (
+              <div className="card p-4 col-span-2">
+                <div className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Mô tả</div>
+                <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>{product.description}</div>
+              </div>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Tab: Instructions */}
+      {tab === 'instructions' && (() => {
+        const FileRow = ({ f }: { f: ProductFile }) => {
+          const displayName = f.name.substring(7)
+          return (
+            <div key={f.id} className="card px-4 py-3 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold"
+                style={{ background: `${FILE_TYPE_COLOR[f.file_type]}20`, color: FILE_TYPE_COLOR[f.file_type] }}>
+                {f.file_type.toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{displayName}</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {fileSize(f.file_size)} · {fmtDate(f.created_at)} · {f.uploaded_by}
+                </div>
+              </div>
+              <div className="flex gap-1">
+                <a href={f.file_url} target="_blank" rel="noreferrer" className="btn-secondary" style={{ padding: '5px 10px' }}>
+                  <Eye size={13} />
+                </a>
+                <a href={f.file_url} download className="btn-secondary" style={{ padding: '5px 10px' }}>
+                  <Download size={13} />
+                </a>
+                <button className="btn-danger" style={{ padding: '5px 10px' }} onClick={() => handleDeleteFile(f.id)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+          )
+        }
+        return (
+          <div className="animate-slide-up space-y-6">
+            <div className="flex justify-between items-center">
+              <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {instructionFiles.length} file
+              </span>
+              <div className="flex gap-2">
+                <input ref={fileInputRef} type="file" className="hidden"
+                  accept=".dwg,.pdf,.jpg,.jpeg,.png,.xlsx"
+                  onChange={handleFileUpload} />
+                <button className="btn-primary" 
+                  onClick={() => { setUploadType('instruction'); fileInputRef.current?.click() }} 
+                  disabled={uploading}>
+                  <Upload size={14} />{uploading && uploadType === 'instruction' ? 'Đang upload…' : 'Upload Hướng dẫn'}
+                </button>
+              </div>
+            </div>
+
+            {instructionFiles.length === 0 ? (
+              <div className="text-center py-16 card border-dashed">
+                <BookOpen size={40} className="mx-auto mb-3 opacity-30" />
+                <p style={{ color: 'var(--text-muted)' }}>Chưa có file hướng dẫn lắp ráp.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {instructionFiles.map(f => <FileRow key={f.id} f={f} />)}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Tab: Files */}
+      {tab === 'files' && (() => {
+        const FileRow = ({ f }: { f: ProductFile }) => {
+          return (
+            <div key={f.id} className="card px-4 py-3 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold"
+                style={{ background: `${FILE_TYPE_COLOR[f.file_type]}20`, color: FILE_TYPE_COLOR[f.file_type] }}>
+                {f.file_type.toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{f.name}</div>
+                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {fileSize(f.file_size)} · {fmtDate(f.created_at)} · {f.uploaded_by}
+                </div>
+              </div>
+              <div className="flex gap-1">
+                <a href={f.file_url} target="_blank" rel="noreferrer" className="btn-secondary" style={{ padding: '5px 10px' }}>
+                  <Eye size={13} />
+                </a>
+                <a href={f.file_url} download className="btn-secondary" style={{ padding: '5px 10px' }}>
+                  <Download size={13} />
+                </a>
+                <button className="btn-danger" style={{ padding: '5px 10px' }} onClick={() => handleDeleteFile(f.id)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+          )
+        }
+        return (
+          <div className="animate-slide-up space-y-6">
+            <div className="flex justify-between items-center">
+              <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {techFiles.length} file
+              </span>
+              <div className="flex gap-2">
+                <input ref={fileInputRef} type="file" className="hidden"
+                  accept=".dwg,.pdf,.jpg,.jpeg,.png,.xlsx"
+                  onChange={handleFileUpload} />
+                <button className="btn-primary" 
+                  onClick={() => { setUploadType('tech'); fileInputRef.current?.click() }} 
+                  disabled={uploading}>
+                  <Upload size={14} />{uploading && uploadType === 'tech' ? 'Đang upload…' : 'Upload File KT'}
+                </button>
+              </div>
+            </div>
+
+            {techFiles.length === 0 ? (
+              <div className="text-center py-16 card border-dashed">
+                <FileText size={40} className="mx-auto mb-3 opacity-30" />
+                <p style={{ color: 'var(--text-muted)' }}>Chưa có file kỹ thuật nào. Upload DWG, XLSX, hoặc hình ảnh.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {techFiles.map(f => <FileRow key={f.id} f={f} />)}
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Tab: BOM */}
       {tab === 'bom' && (
@@ -467,6 +579,22 @@ export default function ProductDetailPage() {
                 <GitBranch size={14} />{savingRev ? 'Đang lưu…' : 'Tạo Revision'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Image Modal */}
+      {showFullImage && product?.thumbnail_url && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-fade-in"
+             onClick={() => setShowFullImage(false)}>
+          <div className="relative max-w-5xl w-full h-full flex items-center justify-center">
+            <button className="absolute top-4 right-4 bg-white/20 hover:bg-white/40 text-white rounded-full p-2 transition-colors"
+                    onClick={() => setShowFullImage(false)}>
+              <X size={24} />
+            </button>
+            <img src={product.thumbnail_url} alt={product.name} 
+                 className="max-w-full max-h-full object-contain rounded-lg shadow-2xl" 
+                 onClick={(e) => e.stopPropagation()} />
           </div>
         </div>
       )}

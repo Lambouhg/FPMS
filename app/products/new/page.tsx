@@ -1,10 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Save, Package } from 'lucide-react'
-import { createProduct } from '@/lib/fpms-api'
+import { ArrowLeft, Save, Package, ImagePlus, X } from 'lucide-react'
+import { createProduct, uploadProductThumbnail } from '@/lib/fpms-api'
 import type { ProductCategory, ProductStatus } from '@/lib/fpms-types'
 
 const CATEGORIES: { value: ProductCategory; label: string }[] = [
@@ -25,8 +25,11 @@ const STATUSES: { value: ProductStatus; label: string }[] = [
 
 export default function NewProductPage() {
   const router = useRouter()
+  const imgInputRef = useRef<HTMLInputElement>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [imgFile, setImgFile] = useState<File | null>(null)
+  const [imgPreview, setImgPreview] = useState<string | null>(null)
 
   const [form, setForm] = useState({
     code: '',
@@ -42,6 +45,21 @@ export default function NewProductPage() {
     setForm(f => ({ ...f, [field]: value }))
   }
 
+  function handleImgChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setImgFile(file)
+    const url = URL.createObjectURL(file)
+    setImgPreview(url)
+    e.target.value = ''
+  }
+
+  function removeImg() {
+    setImgFile(null)
+    if (imgPreview) URL.revokeObjectURL(imgPreview)
+    setImgPreview(null)
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.code.trim() || !form.name.trim()) {
@@ -52,6 +70,15 @@ export default function NewProductPage() {
     setError('')
     try {
       const prod = await createProduct({ ...form, thumbnail_url: undefined })
+      // Upload thumbnail after product is created (need product ID)
+      if (imgFile) {
+        try {
+          await uploadProductThumbnail(prod.id, imgFile)
+        } catch {
+          // Non-blocking — product created, thumbnail upload failed
+          console.warn('Thumbnail upload failed')
+        }
+      }
       router.push(`/products/${prod.id}`)
     } catch (err: any) {
       setError(err?.message || 'Có lỗi xảy ra. Vui lòng thử lại.')
@@ -80,12 +107,74 @@ export default function NewProductPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* ── Ảnh sản phẩm ── */}
+        <div className="card p-6">
+          <h2 className="font-semibold text-xs uppercase tracking-wider mb-4" style={{ color: 'var(--text-muted)' }}>
+            Ảnh sản phẩm
+          </h2>
+          <input ref={imgInputRef} type="file" className="hidden"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={handleImgChange} />
+
+          {imgPreview ? (
+            <div className="relative inline-block">
+              <img
+                src={imgPreview}
+                alt="Preview"
+                className="rounded-xl object-cover"
+                style={{ width: 200, height: 160, border: '2px solid rgba(88,166,255,0.3)' }}
+              />
+              <button
+                type="button"
+                onClick={removeImg}
+                className="absolute -top-2 -right-2 w-6 h-6 rounded-full flex items-center justify-center"
+                style={{ background: 'var(--accent-red)', color: '#fff', border: '2px solid var(--bg-card)' }}
+              >
+                <X size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => imgInputRef.current?.click()}
+                className="mt-2 block text-xs transition-colors"
+                style={{ color: 'var(--accent-blue)' }}
+              >
+                Đổi ảnh
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => imgInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-2 w-full rounded-xl transition-all duration-200"
+              style={{
+                height: 140,
+                border: '2px dashed var(--border)',
+                color: 'var(--text-muted)',
+                background: 'var(--bg-primary)',
+              }}
+              onMouseEnter={e => {
+                (e.currentTarget as HTMLElement).style.borderColor = 'rgba(88,166,255,0.5)'
+                ;(e.currentTarget as HTMLElement).style.color = 'var(--accent-blue)'
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'
+                ;(e.currentTarget as HTMLElement).style.color = 'var(--text-muted)'
+              }}
+            >
+              <ImagePlus size={28} />
+              <span className="text-sm font-medium">Click để chọn ảnh</span>
+              <span className="text-xs">JPG, PNG, WebP · Tối đa 5MB</span>
+            </button>
+          )}
+        </div>
+
+        {/* ── Thông tin cơ bản ── */}
         <div className="card p-6 space-y-5">
           <h2 className="font-semibold text-sm uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             Thông tin cơ bản
           </h2>
 
-          {/* Code + Name */}
+          {/* Code + Revision */}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium mb-1.5" style={{ color: 'var(--text-primary)' }}>
@@ -149,7 +238,8 @@ export default function NewProductPage() {
         </div>
 
         {error && (
-          <div className="px-4 py-3 rounded-lg text-sm" style={{ background: 'rgba(248,81,73,0.1)', border: '1px solid rgba(248,81,73,0.3)', color: 'var(--accent-red)' }}>
+          <div className="px-4 py-3 rounded-lg text-sm"
+            style={{ background: 'rgba(248,81,73,0.1)', border: '1px solid rgba(248,81,73,0.3)', color: 'var(--accent-red)' }}>
             {error}
           </div>
         )}

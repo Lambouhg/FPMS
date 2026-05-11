@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Save, Package } from 'lucide-react'
-import { getProduct, updateProduct } from '@/lib/fpms-api'
+import { ArrowLeft, Save, Package, ImagePlus, X } from 'lucide-react'
+import { getProduct, updateProduct, uploadProductThumbnail } from '@/lib/fpms-api'
 import type { Product, ProductCategory, ProductStatus } from '@/lib/fpms-types'
 
 const CATEGORIES: { value: ProductCategory; label: string }[] = [
@@ -20,9 +20,15 @@ const STATUSES: { value: ProductStatus; label: string }[] = [
 export default function EditProductPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
+  const imgInputRef = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [currentThumbnail, setCurrentThumbnail] = useState<string | null>(null)
+  const [imgFile, setImgFile] = useState<File | null>(null)
+  const [imgPreview, setImgPreview] = useState<string | null>(null)
+  const [removeThumb, setRemoveThumb] = useState(false)
+
   const [form, setForm] = useState({
     code: '', name: '', category: 'chair' as ProductCategory,
     customer: '', status: 'draft' as ProductStatus, description: '', current_revision: '',
@@ -30,23 +36,54 @@ export default function EditProductPage() {
 
   useEffect(() => {
     getProduct(id).then(p => {
-      if (p) setForm({ code: p.code, name: p.name, category: p.category, customer: p.customer, status: p.status, description: p.description || '', current_revision: p.current_revision })
+      if (p) {
+        setForm({
+          code: p.code, name: p.name, category: p.category,
+          customer: p.customer, status: p.status,
+          description: p.description || '', current_revision: p.current_revision,
+        })
+        setCurrentThumbnail(p.thumbnail_url || null)
+      }
       setLoading(false)
     })
   }, [id])
 
   function set(field: string, value: string) { setForm(f => ({ ...f, [field]: value })) }
 
+  function handleImgChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setImgFile(file)
+    setRemoveThumb(false)
+    if (imgPreview) URL.revokeObjectURL(imgPreview)
+    setImgPreview(URL.createObjectURL(file))
+    e.target.value = ''
+  }
+
+  function handleRemoveImg() {
+    setImgFile(null)
+    if (imgPreview) { URL.revokeObjectURL(imgPreview); setImgPreview(null) }
+    setRemoveThumb(true)
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.code.trim() || !form.name.trim()) { setError('Vui lòng nhập mã và tên sản phẩm.'); return }
     setSaving(true); setError('')
     try {
-      await updateProduct(id, form)
+      const updates: Partial<Product> = { ...form }
+      if (removeThumb && !imgFile) updates.thumbnail_url = undefined
+      await updateProduct(id, updates)
+      if (imgFile) {
+        try { await uploadProductThumbnail(id, imgFile) }
+        catch { console.warn('Thumbnail upload failed') }
+      }
       router.push(`/products/${id}`)
     } catch (err: any) { setError(err?.message || 'Có lỗi xảy ra.') }
     finally { setSaving(false) }
   }
+
+  const displayImg = imgPreview || (!removeThumb ? currentThumbnail : null)
 
   if (loading) return (
     <div className="p-6 max-w-2xl mx-auto">
@@ -72,6 +109,68 @@ export default function EditProductPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* ── Ảnh sản phẩm ── */}
+        <div className="card p-6">
+          <h2 className="font-semibold text-xs uppercase tracking-wider mb-4" style={{ color: 'var(--text-muted)' }}>
+            Ảnh sản phẩm
+          </h2>
+          <input ref={imgInputRef} type="file" className="hidden"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={handleImgChange} />
+
+          {displayImg ? (
+            <div className="relative inline-block">
+              <img
+                src={displayImg}
+                alt="Thumbnail"
+                className="rounded-xl object-cover"
+                style={{ width: 200, height: 160, border: '2px solid rgba(88,166,255,0.3)' }}
+              />
+              <button
+                type="button"
+                onClick={handleRemoveImg}
+                className="absolute -top-2 -right-2 w-6 h-6 rounded-full flex items-center justify-center"
+                style={{ background: 'var(--accent-red)', color: '#fff', border: '2px solid var(--bg-card)' }}
+              >
+                <X size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => imgInputRef.current?.click()}
+                className="mt-2 block text-xs"
+                style={{ color: 'var(--accent-blue)' }}
+              >
+                Đổi ảnh
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => imgInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-2 w-full rounded-xl transition-all duration-200"
+              style={{
+                height: 140,
+                border: '2px dashed var(--border)',
+                color: 'var(--text-muted)',
+                background: 'var(--bg-primary)',
+              }}
+              onMouseEnter={e => {
+                (e.currentTarget as HTMLElement).style.borderColor = 'rgba(88,166,255,0.5)'
+                ;(e.currentTarget as HTMLElement).style.color = 'var(--accent-blue)'
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'
+                ;(e.currentTarget as HTMLElement).style.color = 'var(--text-muted)'
+              }}
+            >
+              <ImagePlus size={28} />
+              <span className="text-sm font-medium">Click để chọn ảnh</span>
+              <span className="text-xs">JPG, PNG, WebP · Tối đa 5MB</span>
+            </button>
+          )}
+        </div>
+
+        {/* ── Thông tin cơ bản ── */}
         <div className="card p-6 space-y-5">
           <h2 className="font-semibold text-xs uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>Thông tin cơ bản</h2>
 
